@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PPH Live Tracker</title>
+  <meta name="theme-color" content="#111111"/>
+  <link rel="manifest" href="manifest.webmanifest"/>
+  <link rel="icon" href="icons/icon-192.png"/>
+  <style>
+    :root{--bg:#f5f5f5;--fg:#111;--muted:#666;--card:#fff;--border:#e5e5e5;--brand:#111;}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.4 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial}
+    h1,h2,h3{margin:0 0 8px 0}
+    .container{max-width:1120px;margin:0 auto;padding:16px 16px 48px}
+    .row{display:grid;gap:16px}
+    .row.cols-2{grid-template-columns:1fr 1fr}
+    .row.cols-3{grid-template-columns:repeat(3,1fr)}
+    .row.cols-4{grid-template-columns:repeat(4,1fr)}
+    .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+    .kpi{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:12px;background:#fff;padding:12px}
+    .kpi .label{font-size:12px;color:#666}
+    .kpi .value{font-size:18px;font-weight:600}
+    label span{display:block;margin-bottom:6px;font-weight:600;font-size:13px}
+    input[type="text"],input[type="number"],input[type="time"]{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:10px}
+    input[type="checkbox"]{width:16px;height:16px}
+    .hint{font-size:12px;color:#666;margin-top:4px}
+    .btn{border:1px solid var(--border);background:#fff;border-radius:10px;padding:8px 12px;cursor:pointer}
+    .btn.primary{background:#2b6cb0;color:#fff;border:none}
+    .btn.dark{background:#111;color:#fff;border:none}
+    .btn.green{background:#059669;color:#fff;border:none}
+    .btn.amber{background:#b45309;color:#fff;border:none}
+    .btn + .btn{margin-left:8px}
+    table{width:100%;border-collapse:collapse}
+    th,td{padding:8px;border-top:1px solid var(--border);text-align:left;vertical-align:middle}
+    thead th{background:#fafafa;color:#666;border-top:none}
+    .muted{color:#666}
+    .nowrap{white-space:nowrap}
+    .right{text-align:right}
+    .flex{display:flex;gap:8px;align-items:center}
+    .hidden{display:none}
+    .errorbar{background:#fee2e2;border:1px solid #fecaca;color:#991b1b;padding:10px;border-radius:10px;margin-bottom:12px;display:none}
+    @media (max-width:900px){
+      .row.cols-4{grid-template-columns:1fr 1fr}
+      .row.cols-3{grid-template-columns:1fr 1fr}
+      .row.cols-2{grid-template-columns:1fr}
+    }
+    @media print{ .no-print{display:none !important} }
+    .flash{animation:flash 1s ease-out 1}
+    @keyframes flash{0%{background:#fff8c5}100%{background:transparent}}
+  </style>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function(){
+        navigator.serviceWorker.register('sw.js').catch(function(e){ console.log('SW reg failed', e); });
+      });
+    }
+    window.addEventListener('error', function(e){
+      var el = document.getElementById('errorbar');
+      if(el){ el.textContent = 'Error: ' + (e.message || e.type); el.style.display='block'; }
+    });
+  </script>
+</head>
+<body>
+  <div class="container">
+    <div id="errorbar" class="errorbar"></div>
+    <header class="flex" style="justify-content:space-between;margin-bottom:12px;">
+      <h1>PPH Live Tracker</h1>
+      <div class="muted no-print" id="nowText">Now: —</div>
+    </header>
+
+    <!-- Inputs -->
+    <section id="inputs" class="card">
+      <div class="flex" style="justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <h2>Inputs</h2>
+        <div class="no-print">
+          <button class="btn dark" id="printInputs">Print</button>
+          <button class="btn" id="resetBtn">Reset</button>
+        </div>
+      </div>
+      <div class="row cols-4">
+        <label><span>Volume (pieces)</span>
+          <input id="inpVolume" type="number" min="0" value="0">
+        </label>
+        <label><span>Current Flow (pcs/hr)</span>
+          <input id="inpFlow" type="number" min="0" value="0">
+        </label>
+        <label><span>Routes (AM calc)</span>
+          <input id="inpRoutes" type="number" min="0" value="0">
+        </label>
+        <label><span>AM per Route (hrs)</span>
+          <input id="inpAmPerRoute" type="number" step="0.01" value="0.17">
+          <div class="hint">Default 0.17 = 10 min</div>
+        </label>
+        <label><span>Global Start Time</span>
+          <input id="inpGlobalStart" type="time">
+        </label>
+        <label><span>Processed so far (optional)</span>
+          <input id="inpProcessed" type="number" min="0" placeholder="Leave blank to estimate">
+          <div class="hint">If blank → Flow × Elapsed (capped by Volume)</div>
+        </label>
+        <label class="flex" style="align-items:center;margin-top:22px;">
+          <input id="chkIncludeAm" type="checkbox">
+          <span style="margin:0 0 0 8px;font-weight:500">Include AM allowance in paid hours</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- Staff Roster -->
+    <section id="roster" class="card" style="margin-top:16px;">
+      <div class="flex" style="justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <h2>Staff Roster & Punch</h2>
+        <div class="no-print">
+          <button class="btn dark" id="printRoster">Print</button>
+          <button class="btn" id="exportCsv">Export CSV</button>
+        </div>
+      </div>
+
+      <form id="addForm" class="flex no-print" style="margin-bottom:8px;flex-wrap:wrap">
+        <label style="flex:1;min-width:220px"><span>Add person</span>
+          <input id="inpNewName" type="text" placeholder="Name" autocomplete="off">
+        </label>
+        <button type="submit" class="btn primary" id="btnAdd">Add</button>
+        <button type="button" class="btn green" id="btnPunchAllGlobal">Punch ALL In @ Global</button>
+      </form>
+
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th>Name</th><th>In</th><th>Out</th><th class="right">Hours (dec)</th><th class="no-print">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="rosterBody">
+            <tr><td colspan="5" class="muted" style="text-align:center;padding:18px">No team added yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="hint" style="margin-top:8px">“Punch In @ Global” uses the Global Start Time. “Punch Late…” asks for HH:MM (24‑hour or 12‑hour with AM/PM). Hours are rounded to 2 d.p.</div>
+    </section>
+
+    <!-- Live Metrics -->
+    <section id="metrics" class="card" style="margin-top:16px;">
+      <div class="flex" style="justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <h2>Live Metrics</h2>
+        <div class="no-print">
+          <button class="btn dark" id="printMetrics">Print</button>
+        </div>
+      </div>
+
+      <div class="row cols-4" id="kpiGrid"></div>
+
+      <div class="row cols-2" style="margin-top:12px">
+        <div class="card" style="background:#fafafa">
+          <h3 style="margin-bottom:8px">Projection (Assumes current on‑clock team remains until finish)</h3>
+          <div class="row cols-2" id="projectionGrid"></div>
+        </div>
+        <div class="card" style="background:#fafafa">
+          <h3 style="margin-bottom:8px">PPH (last ~60 minutes)</h3>
+          <svg id="pphChart" viewBox="0 0 520 160" style="width:100%;height:160px;border-radius:12px;background:#fff;border:1px solid var(--border)"></svg>
+        </div>
+      </div>
+
+      <div class="hint" style="margin-top:8px">
+        PPH Now = Processed ÷ (Paid Hours<span id="amNote"></span>). If “Processed so far” is blank we estimate Processed = Flow × Elapsed Sort hours (capped by Volume).
+      </div>
+    </section>
+  </div>
+
+  <script>
+  (function(){
+    try{
+      // Utilities
+      function pad(n){ return String(n).padStart(2,"0"); }
+      function round2(n){ return Math.round((isFinite(n)?n:0)*100)/100; }
+      function toTimeInputValue(d){ return pad(d.getHours())+":"+pad(d.getMinutes()); }
+      function parseFlexibleTime(hhmm){
+        if(!hhmm) return null;
+        var s = String(hhmm).trim();
+        var m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+        if(!m) return null;
+        var h = parseInt(m[1],10), min = parseInt(m[2],10), sec = m[3]? parseInt(m[3],10):0;
+        var ap = m[4] ? m[4].toUpperCase() : null;
+        if(ap){
+          if(h===12 && ap==='AM') h = 0;
+          else if(ap==='PM' && h<12) h += 12;
+        }
+        if(h<0||h>23||min<0||min>59||sec<0||sec>59) return null;
+        var d = new Date(); d.setHours(h,min,sec,0); return d;
+      }
+      function hoursBetween(a,b){ return (b.getTime()-a.getTime())/36e5; }
+      function fmtDec(h){ return round2(h).toFixed(2); }
+      function fmtNum(n){ return (isFinite(n)? Math.round(n).toLocaleString() : "0"); }
+      function uuid(){ return (window.crypto && window.crypto.randomUUID ? window.crypto.randomUUID() : ("id-"+Date.now()+"-"+Math.random().toString(16).slice(2))); }
+      function escapeHtml(s){
+        return String(s).replace(/[&<>"']/g, function(m){
+          switch(m){
+            case '&': return '&amp;';
+            case '<': return '&lt;';
+            case '>': return '&gt;';
+            case '"': return '&quot;';
+            default: return m;
+          }
+        });
+      }
+
+      var STORAGE_KEY = "pph-live-tracker-v1-pages";
+      function defaults(){
+        return { volume:0, routes:0, amPerRoute:0.17, includeAmInHours:false, currentFlow:0,
+          globalStartHHMM: toTimeInputValue(new Date()), manualProcessed:"", staff: [] };
+      }
+      function loadState(){
+        try{
+          var raw = localStorage.getItem(STORAGE_KEY);
+          if(raw){
+            var p = JSON.parse(raw);
+            if(!p || typeof p!=='object') return defaults();
+            p.staff = Array.isArray(p.staff)? p.staff : [];
+            return Object.assign(defaults(), p);
+          }
+        }catch(e){}
+        return defaults();
+      }
+      function save(){ try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){} }
+
+      var state = loadState();
+      var history = [];
+      var now = new Date();
+
+      // DOM
+      var elError = document.getElementById('errorbar');
+      var elNow = document.getElementById('nowText');
+      var elVolume = document.getElementById('inpVolume');
+      var elFlow = document.getElementById('inpFlow');
+      var elRoutes = document.getElementById('inpRoutes');
+      var elAmPerRoute = document.getElementById('inpAmPerRoute');
+      var elGlobalStart = document.getElementById('inpGlobalStart');
+      var elProcessed = document.getElementById('inpProcessed');
+      var elIncludeAm = document.getElementById('chkIncludeAm');
+      var elRosterBody = document.getElementById('rosterBody');
+      var elKpis = document.getElementById('kpiGrid');
+      var elProj = document.getElementById('projectionGrid');
+      var elChart = document.getElementById('pphChart');
+      var elAmNote = document.getElementById('amNote');
+
+      function bindBtn(id, handler){
+        var el = document.getElementById(id);
+        if(el) el.onclick = handler;
+      }
+
+      bindBtn('resetBtn', function(){ state = defaults(); save(); render(); });
+      bindBtn('printInputs', function(){ printSection('inputs'); });
+      bindBtn('printRoster', function(){ printSection('roster'); });
+      bindBtn('printMetrics', function(){ printSection('metrics'); });
+      bindBtn('btnPunchAllGlobal', function(){
+        var ts = parseFlexibleTime(state.globalStartHHMM || (elGlobalStart && elGlobalStart.value));
+        if(!ts){ alert('Set a valid Global Start Time (e.g., 05:30 or 5:30 AM)'); return; }
+        state.staff = state.staff.map(function(st){ return { id:st.id, name:st.name, inAt: ts.toISOString(), outAt:null }; });
+        save(); render();
+      });
+
+      var addForm = document.getElementById('addForm');
+      if(addForm){
+        addForm.onsubmit = function(e){
+          e.preventDefault();
+          var input = document.getElementById('inpNewName');
+          var name = input && input.value ? input.value.trim() : "";
+          if(!name) return;
+          state.staff.push({ id: uuid(), name: name, inAt: null, outAt: null });
+          input.value = "";
+          save(); render();
+        };
+      }
+
+      // Inputs binding
+      if(elGlobalStart){ elGlobalStart.value = state.globalStartHHMM; elGlobalStart.oninput = function(e){ state.globalStartHHMM = e.target.value; save(); }; }
+      if(elVolume){ elVolume.value = state.volume; elVolume.oninput = function(e){ state.volume = Math.max(0, Number(e.target.value||0)); save(); render(); }; }
+      if(elFlow){ elFlow.value = state.currentFlow; elFlow.oninput = function(e){ state.currentFlow = Math.max(0, Number(e.target.value||0)); save(); render(); }; }
+      if(elRoutes){ elRoutes.value = state.routes; elRoutes.oninput = function(e){ state.routes = Math.max(0, Number(e.target.value||0)); save(); render(); }; }
+      if(elAmPerRoute){ elAmPerRoute.value = state.amPerRoute; elAmPerRoute.oninput = function(e){ state.amPerRoute = Number(e.target.value||0); save(); render(); }; }
+      if(elProcessed){ elProcessed.value = state.manualProcessed; elProcessed.oninput = function(e){ var v = e.target.value; state.manualProcessed = v===""? "" : Math.max(0, Number(v)); save(); render(); }; }
+      if(elIncludeAm){ elIncludeAm.checked = state.includeAmInHours; elIncludeAm.onchange = function(e){ state.includeAmInHours = !!e.target.checked; save(); render(); }; }
+
+      function printSection(id){
+        var el = document.getElementById(id);
+        var w = window.open("", "_blank", "width=900,height=700");
+        if(!w || !el) return;
+        w.document.write('<!doctype html><html><head><title>Print</title><style>body{font:14px/1.4 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;padding:24px}h1,h2,h3{margin:0 0 8px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ddd;padding:6px 8px;font-size:12px}</style></head><body>');
+        w.document.write(el.outerHTML);
+        w.document.write("</body></html>");
+        w.document.close(); w.focus(); w.print(); w.close();
+      }
+
+      function renderRoster(){
+        if(!elRosterBody) return;
+        if(state.staff.length===0){
+          elRosterBody.innerHTML = '<tr><td colspan="5" class="muted" style="text-align:center;padding:18px">No team added yet.</td></tr>';
+          return;
+        }
+        var rows = state.staff.map(function(st){
+          var inAt = st.inAt? new Date(st.inAt): null;
+          var outAt = st.outAt? new Date(st.outAt): null;
+          var hrs = inAt? Math.max(0, hoursBetween(inAt, outAt || now)) : 0;
+          return '<tr class="flash">'
+            + '<td>' + escapeHtml(st.name) + '</td>'
+            + '<td>' + (inAt? inAt.toLocaleTimeString() : '<span class="muted">—</span>') + '</td>'
+            + '<td>' + (outAt? outAt.toLocaleTimeString() : '<span class="muted">—</span>') + '</td>'
+            + '<td class="right nowrap">' + fmtDec(hrs) + '</td>'
+            + '<td class="no-print">'
+              + '<div class="flex">'
+                + '<button class="btn green" data-act="in-global" data-id="' + st.id + '">Punch In @ Global</button>'
+                + '<button class="btn amber" data-act="in-late" data-id="' + st.id + '">Punch Late…</button>'
+                + '<button class="btn dark" data-act="out" data-id="' + st.id + '">Punch Out (Now)</button>'
+                + '<button class="btn" data-act="clear" data-id="' + st.id + '">Clear</button>'
+                + '<button class="btn" data-act="remove" data-id="' + st.id + '">Remove</button>'
+              + '</div>'
+            + '</td>'
+          + '</tr>';
+        }).join("");
+        elRosterBody.innerHTML = rows;
+
+        var buttons = elRosterBody.querySelectorAll("button[data-act]");
+        for(var i=0;i<buttons.length;i++){
+          buttons[i].onclick = function(){
+            var id = this.getAttribute("data-id");
+            var act = this.getAttribute("data-act");
+            if(act==="in-global"){
+              var base = state.globalStartHHMM || (elGlobalStart ? elGlobalStart.value : "");
+              var ts = parseFlexibleTime(base);
+              if(!ts){ alert('Set a valid Global Start Time (e.g., 05:30 or 5:30 AM)'); return; }
+              setStaff(id, { inAt: ts.toISOString(), outAt: null });
+            }else if(act==="in-late"){
+              var def = toTimeInputValue(now);
+              var late = prompt("Enter late start time (HH:MM or H:MM AM/PM)", def);
+              var ts2 = parseFlexibleTime(late||"");
+              if(!ts2){ alert("Invalid time"); return; }
+              setStaff(id, { inAt: ts2.toISOString(), outAt: null });
+            }else if(act==="out"){
+              setStaff(id, { outAt: new Date().toISOString() });
+            }else if(act==="clear"){
+              setStaff(id, { inAt: null, outAt: null });
+            }else if(act==="remove"){
+              state.staff = state.staff.filter(function(s){ return s.id!==id; });
+              save(); render();
+            }
+          };
+        }
+      }
+
+      function setStaff(id, patch){
+        state.staff = state.staff.map(function(s){ return s.id===id ? Object.assign({}, s, patch) : s; });
+        save(); render();
+      }
+
+      function compute(){
+        var gs = state.globalStartHHMM || (elGlobalStart ? elGlobalStart.value : "");
+        var globalStart = parseFlexibleTime(gs) || new Date();
+        var elapsedSortHours = Math.max(0, hoursBetween(globalStart, now));
+        var amHours = state.routes * state.amPerRoute;
+
+        var paid = 0, i, s;
+        for(i=0;i<state.staff.length;i++){
+          s = state.staff[i];
+          if(!s.inAt) continue;
+          var inAt = new Date(s.inAt);
+          var end = s.outAt ? new Date(s.outAt) : now;
+          if(end>inAt) paid += hoursBetween(inAt, end);
+        }
+        paid = Math.max(0, paid);
+        var totalHoursUsed = state.includeAmInHours ? paid + amHours : paid;
+
+        var estProcessed = Math.max(0, Math.min(state.volume, state.currentFlow * elapsedSortHours));
+        var processed = state.manualProcessed==="" ? estProcessed : Math.min(state.volume, Number(state.manualProcessed));
+        var remaining = Math.max(0, state.volume - processed);
+
+        var pphNow = totalHoursUsed>0 ? processed/totalHoursUsed : 0;
+
+        var hoursToFinish = state.currentFlow>0 ? state.volume/state.currentFlow : Infinity;
+        var projectedFinish = new Date(globalStart.getTime() + (isFinite(hoursToFinish)? hoursToFinish*36e5 : 0));
+
+        var projSum = 0;
+        if(isFinite(hoursToFinish)){
+          for(i=0;i<state.staff.length;i++){
+            s = state.staff[i];
+            if(!s.inAt) continue;
+            var in2 = new Date(s.inAt);
+            var cutoff = s.outAt ? new Date(s.outAt) : projectedFinish;
+            if(cutoff>in2) projSum += hoursBetween(in2, cutoff);
+          }
+        }else{
+          for(i=0;i<state.staff.length;i++){
+            s = state.staff[i];
+            if(!s.inAt) continue;
+            var in3 = new Date(s.inAt);
+            var cutoff2 = s.outAt ? new Date(s.outAt) : now;
+            if(cutoff2>in3) projSum += hoursBetween(in3, cutoff2);
+          }
+        }
+        var projectedTotalHoursAtFinish = (state.includeAmInHours ? amHours : 0) + Math.max(0, projSum);
+        var pphAtFinish = projectedTotalHoursAtFinish>0 ? state.volume / projectedTotalHoursAtFinish : 0;
+
+        return {
+          globalStart:globalStart, elapsedSortHours:elapsedSortHours, amHours:amHours, paid:paid, totalHoursUsed:totalHoursUsed,
+          processed:processed, remaining:remaining, pphNow:pphNow, hoursToFinish:hoursToFinish, projectedFinish:projectedFinish,
+          projectedTotalHoursAtFinish:projectedTotalHoursAtFinish, pphAtFinish:pphAtFinish
+        };
+      }
+
+      function renderKPIs(calc){
+        if(!elKpis) return;
+        var items = [
+          {label:"People On Clock", value:String(state.staff.filter(function(s){return s.inAt && !s.outAt;}).length)},
+          {label:"Elapsed Sort (hrs)", value:fmtDec(calc.elapsedSortHours)},
+          {label:"Paid Hours (hrs)", value:fmtDec(calc.paid)},
+          {label:"AM Hours " + (state.includeAmInHours? "(INCLUDED)":"(excluded)"), value:fmtDec(calc.amHours)},
+          {label:"Total Hours Used (hrs)", value:fmtDec(calc.totalHoursUsed)},
+          {label:"Processed So Far", value:fmtNum(calc.processed)},
+          {label:"Remaining Pieces", value:fmtNum(calc.remaining)},
+          {label:"PPH Now", value:fmtNum(calc.pphNow)}
+        ];
+        elKpis.innerHTML = items.map(function(it){
+          return '<div class="kpi"><div class="label">'+it.label+'</div><div class="value">'+it.value+'</div></div>';
+        }).join("");
+      }
+
+      function renderProjection(calc){
+        if(!elProj) return;
+        var items = [
+          {label:"Projected Finish Time", value: isFinite(calc.hoursToFinish)? calc.projectedFinish.toLocaleTimeString() : "—"},
+          {label:"Projected Total Hours (hrs)", value: fmtDec(calc.projectedTotalHoursAtFinish)},
+          {label:"PPH at Finish", value: fmtNum(calc.pphAtFinish)},
+          {label:"Flow Basis", value: fmtNum(state.currentFlow) + " pcs/hr"}
+        ];
+        elProj.innerHTML = items.map(function(it){
+          return '<div class="kpi"><div class="label">'+it.label+'</div><div class="value">'+it.value+'</div></div>';
+        }).join("");
+      }
+
+      function renderChart(calc){
+        if(!elChart) return;
+        var w=520,h=160,pad=24;
+        var ys = history.map(function(d){return d.pph;});
+        var minY = Math.min(0, ys.length? Math.min.apply(null,ys) : 0);
+        var maxY = Math.max(10, ys.length? Math.max.apply(null,ys) : 10);
+        function toX(i){ return pad + (i/Math.max(1, (history.length-1)||1))*(w-pad*2); }
+        function toY(v){ return h - pad - ((v - minY)/Math.max(1,(maxY-minY)))*(h - pad*2); }
+        var path = "";
+        for(var i=0;i<history.length;i++){ var d=history[i]; path += (i===0?"M":"L")+toX(i)+","+toY(d.pph)+" "; }
+        elChart.innerHTML = '<rect x="0" y="0" width="'+w+'" height="'+h+'" fill="#fff" rx="12"></rect>'
+          + '<line x1="'+pad+'" y1="'+(h-pad)+'" x2="'+(w-pad)+'" y2="'+(h-pad)+'" stroke="#ddd"></line>'
+          + '<line x1="'+pad+'" y1="'+pad+'" x2="'+pad+'" y2="'+(h-pad)+'" stroke="#ddd"></line>'
+          + '<path d="'+path+'" fill="none" stroke="#111" stroke-width="1.5"></path>'
+          + (history.length? (function(){ var cx=toX(history.length-1), cy=toY(history[history.length-1].pph); return '<circle cx="'+cx+'" cy="'+cy+'" r="3" fill="#111"></circle><text x="'+(cx+6)+'" y="'+(cy-6)+'" font-size="10" fill="#333">'+Math.round(history[history.length-1].pph)+'</text>'; })() : '');
+      }
+
+      function render(){
+        now = new Date();
+        if(elNow) elNow.textContent = "Now: " + now.toLocaleTimeString();
+        if(elGlobalStart && !elGlobalStart.value) elGlobalStart.value = state.globalStartHHMM;
+        var calc = compute();
+        renderRoster(); renderKPIs(calc); renderProjection(calc); renderChart(calc);
+        if(elAmNote) elAmNote.textContent = state.includeAmInHours? " + AM Hours" : "";
+      }
+
+      setInterval(function(){
+        now = new Date();
+        var c = compute();
+        history.push({ t: pad(now.getHours())+":"+pad(now.getMinutes()), pph: c.pphNow });
+        if(history.length>240) history.shift();
+        render();
+      }, 15000);
+
+      render();
+    }catch(e){
+      var el = document.getElementById('errorbar');
+      if(el){ el.textContent = "Error: " + e.message; el.style.display = 'block'; }
+      console.error(e);
+    }
+  })();
+  </script>
+</body>
+</html>
